@@ -12,8 +12,8 @@ services:
       GATEWAY_CORE_URL: http://core-service:8082
       GATEWAY_AUTH_URL: http://auth-service:8081
       GATEWAY_GAME_URL: http://game-service:8084
-      GATEWAY_CORE_HEALTH_URL: http://core-service:8082/v3/api-docs
-      GATEWAY_AUTH_HEALTH_URL: http://auth-service:8081/health
+      GATEWAY_CORE_HEALTH_URL: http://core-service:8082/api/v1/v3/api-docs
+      GATEWAY_AUTH_HEALTH_URL: http://auth-service:8081/api/v1/health
       GATEWAY_GAME_HEALTH_URL: http://game-service:8084/api/v1/v3/api-docs
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ${AUTH_REDIS_PASSWORD:-admin}
@@ -52,12 +52,31 @@ services:
     networks:
       - backend
 
-  core-service:
-    image: kekishev/athlete-link-core-service:latest
+  profile-service:
+    image: kekishev/athlete-link-profile-service:latest
     ports:
       - "127.0.0.1:${CORE_SERVICE_HOST_PORT:-8082}:8082"
     environment:
       SERVER_PORT: 8082
+      SPRING_DATASOURCE_URL: jdbc:postgresql://profile-db:5432/postgres
+      POSTGRES_DB: profile_db
+      POSTGRES_USER: ${GAME_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${GAME_DB_PASSWORD:-admin}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+    depends_on:
+      profile-db:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    networks:
+      - backend
+
+  core-service:
+    image: kekishev/athlete-link-core-service:latest
+    ports:
+      - "127.0.0.1:${CORE_SERVICE_HOST_PORT:-8083}:8083"
+    environment:
+      SERVER_PORT: 8083
       SPRING_DATASOURCE_URL: jdbc:postgresql://core-db:5432/core_db
       SPRING_DATASOURCE_USERNAME: ${CORE_DB_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${CORE_DB_PASSWORD:-admin}
@@ -86,10 +105,26 @@ services:
     networks:
       - backend
 
+  chat-service:
+    ports: 
+      - "127.0.0.1:${GAME_SERVICE_HOST_PORT:-8085}:8085"
+    environment:
+      SERVER_PORT: 8085
+      SPRING_DATASOURCE_URL: jdbc:postgresql://chat-db:5432/postgres
+      POSTGRES_DB: game_db
+      POSTGRES_USER: ${GAME_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${GAME_DB_PASSWORD:-admin}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+    depends_on:
+      core-db:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    networks:
+      - backend
+
   notification-service:
     image: kekishev/athlete-link-notification-service:latest
-    ports:
-      - "127.0.0.1:${NOTIFICATION_SERVICE_HOST_PORT:-8085}:8085"
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       EMAIL_ADDRESS: ${EMAIL_ADDRESS}
@@ -189,6 +224,42 @@ services:
     networks:
       - backend
 
+  profile-db:
+    image: postgres:17
+    environment: 
+      POSTGRES_DB: profile_db
+      POSTGRES_USER: ${GAME_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${GAME_DB_PASSWORD:-admin}
+    ports:
+      - "127.0.0.1:5436:5432"
+    volumes:
+      - profile-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend
+
+  chat-db:
+    image: postgres:17
+    environment: 
+      POSTGRES_DB: chat_db
+      POSTGRES_USER: ${GAME_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${GAME_DB_PASSWORD:-admin}
+    ports:
+      - "127.0.0.1:5435:5432"
+    volumes:
+      - chat-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend
+
   game-db:
     image: postgres:17
     environment:
@@ -229,6 +300,8 @@ networks:
 volumes:
   auth-db-data:
   auth-logs:
+  profile-db-data:
+  chat-db-data:
   auth-redis-data:
   kafka-data:
   game-db-data:
