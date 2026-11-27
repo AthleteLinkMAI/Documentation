@@ -106,6 +106,7 @@ services:
       - backend
 
   chat-service:
+    image: kekishev/athlete-link-chat-service:latest
     ports: 
       - "127.0.0.1:${GAME_SERVICE_HOST_PORT:-8085}:8085"
     environment:
