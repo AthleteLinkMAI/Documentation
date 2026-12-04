@@ -214,7 +214,7 @@ services:
     networks:
       - backend
 
-  # Only topics that have both a producer and a consumer (producer -> consumer):
+  # Kafka contract (producer -> consumer):
   #   notification.messages               auth, core -> notification
   #   users.to.create / update / delete   auth -> profile, core
   #   activity.requests.changes           core -> game
