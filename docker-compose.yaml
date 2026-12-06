@@ -5,6 +5,7 @@ name: athletelink-backend
 services:
   api-gateway:
     image: kekishev/athlete-link-api-gateway:latest
+    restart: unless-stopped
     ports:
       - "127.0.0.1:${GATEWAY_HTTP_HOST_PORT:-8080}:8080"
     environment:
@@ -32,6 +33,7 @@ services:
 
   auth-service:
     image: kekishev/athlete-link-auth-service:latest
+    restart: unless-stopped
     ports:
       - "127.0.0.1:${AUTH_SERVICE_HOST_PORT:-8081}:8081"
     environment:
@@ -58,6 +60,7 @@ services:
 
   profile-service:
     image: kekishev/athlete-link-profile-service:latest
+    restart: unless-stopped
     ports:
       - "127.0.0.1:${PROFILE_SERVICE_HOST_PORT:-8082}:8082"
     environment:
@@ -75,7 +78,10 @@ services:
       - backend
 
   core-service:
-    image: kekishev/athlete-link-core-service:latest
+    # core-service's CI pushes to athlete-link-request-service (spring.application.name: request-service).
+    # athlete-link-core-service is a stale repository on Docker Hub, last pushed 2026-11-27.
+    image: kekishev/athlete-link-request-service:latest
+    restart: unless-stopped
     ports:
       - "127.0.0.1:${CORE_SERVICE_HOST_PORT:-8083}:8083"
     environment:
@@ -94,6 +100,7 @@ services:
 
   game-service:
     image: kekishev/athlete-link-game-service:latest
+    restart: unless-stopped
     ports:
       - "127.0.0.1:${GAME_SERVICE_HOST_PORT:-8084}:8084"
     environment:
@@ -112,12 +119,12 @@ services:
 
   chat-service:
     image: kekishev/athlete-link-chat-service:latest
+    restart: unless-stopped
     ports: 
       - "127.0.0.1:${CHAT_SERVICE_HOST_PORT:-8085}:8085"
     environment:
       SERVER_PORT: 8085
       SPRING_DATASOURCE_URL: jdbc:postgresql://chat-db:5432/postgres
-      POSTGRES_DB: game_db
       POSTGRES_USER: ${GAME_DB_USER:-postgres}
       POSTGRES_PASSWORD: ${GAME_DB_PASSWORD:-admin}
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
@@ -131,8 +138,11 @@ services:
 
   notification-service:
     image: kekishev/athlete-link-notification-service:latest
+    restart: unless-stopped
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      # The current image hardcodes notification.messages.requested; auth and core publish to notification.messages
+      APP_KAFKA_TOPICS_NOTIFICATION_MESSAGES: notification.messages
       EMAIL_ADDRESS: ${EMAIL_ADDRESS}
       EMAIL_PASSWORD: ${EMAIL_PASSWORD}
       EMAIL_SENDER_ADDRESS: ${EMAIL_SENDER_ADDRESS}
@@ -146,6 +156,7 @@ services:
 
   auth-db:
     image: postgres:15
+    restart: unless-stopped
     ports:
       - "127.0.0.1:${AUTH_DB_HOST_PORT:-1234}:5432"
     volumes:
@@ -164,6 +175,7 @@ services:
 
   redis:
     image: redis:8-alpine
+    restart: unless-stopped
     environment:
       REDISCLI_AUTH: ${AUTH_REDIS_PASSWORD:-admin}
     command: ["redis-server", "--requirepass", "${AUTH_REDIS_PASSWORD:-admin}"]
@@ -181,6 +193,7 @@ services:
 
   kafka:
     image: apache/kafka:4.1.2
+    restart: unless-stopped
     hostname: kafka
     ports:
       - "127.0.0.1:${KAFKA_HOST_PORT:-9092}:9092"
@@ -243,6 +256,7 @@ services:
 
   profile-db:
     image: postgres:17
+    restart: unless-stopped
     environment: 
       POSTGRES_DB: postgres
       POSTGRES_USER: ${GAME_DB_USER:-postgres}
@@ -261,6 +275,7 @@ services:
 
   chat-db:
     image: postgres:17
+    restart: unless-stopped
     environment: 
       POSTGRES_DB: postgres
       POSTGRES_USER: ${GAME_DB_USER:-postgres}
@@ -279,8 +294,9 @@ services:
 
   game-db:
     image: postgres:17
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: postgres
+      POSTGRES_DB: game_db # must match game-service's SPRING_DATASOURCE_URL
       POSTGRES_USER: ${GAME_DB_USER:-postgres}
       POSTGRES_PASSWORD: ${GAME_DB_PASSWORD:-admin}
     ports:
@@ -297,8 +313,9 @@ services:
 
   core-db:
     image: postgis/postgis:15-3.3
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: postgres
+      POSTGRES_DB: core_db # must match core-service's SPRING_DATASOURCE_URL
       POSTGRES_USER: ${CORE_DB_USER:-postgres}
       POSTGRES_PASSWORD: ${CORE_DB_PASSWORD:-admin}
     volumes:
