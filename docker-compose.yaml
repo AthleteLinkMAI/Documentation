@@ -1,13 +1,59 @@
-# docker-compose for backend
+# AthleteLink: the whole application (frontend, API gateway, six backend services, their databases, Redis and Kafka).
+#
+# The manual deploy job of this repository's .gitlab-ci.yml copies this file to the server as
+# /project/athletelink/docker-compose.yml and runs `docker compose pull && docker compose up -d` there.
+# Secrets and settings come from /project/athletelink/.env on the server (see .env.example), never from GitLab.
+#
+# The host nginx (/etc/nginx/sites-available/router) terminates HTTPS and routes
+#   https://<server>/athletelink/      -> frontend     127.0.0.1:${FRONTEND_PORT}
+#   https://<server>/athletelink/api/  -> api-gateway  127.0.0.1:${GATEWAY_PORT}  (as /api/...)
+# Nothing else is published: databases, Redis and Kafka stay on the internal network.
+# Images are kekishev/athlete-link-*:${IMAGE_TAG}; GitLab CI pushes :latest from the main branch of every repository.
 
-name: athletelink-backend
+# The project name must stay "athletelink": the containers on the server belong to it
+name: athletelink
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-java-service: &java-service
+  restart: unless-stopped
+  logging: *logging
+  networks:
+    - backend
+
+x-java-env: &java-env
+  KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+  JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xms64m -Xmx384m -XX:+UseSerialGC}
+
+x-postgres: &postgres
+  restart: unless-stopped
+  logging: *logging
+  healthcheck:
+    test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+    interval: 5s
+    timeout: 3s
+    retries: 20
+  networks:
+    - backend
 
 services:
-  api-gateway:
-    image: kekishev/athlete-link-api-gateway:latest
+  frontend:
+    image: kekishev/athlete-link-frontend:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging: *logging
     ports:
-      - "127.0.0.1:${GATEWAY_HTTP_HOST_PORT:-8080}:8080"
+      - "127.0.0.1:${FRONTEND_PORT:-18079}:8080"
+
+  api-gateway:
+    image: kekishev/athlete-link-api-gateway:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-18080}:8080"
     environment:
       GATEWAY_HTTP_ADDR: :8080
       GATEWAY_CORE_URL: http://core-service:8083
@@ -21,31 +67,34 @@ services:
       GATEWAY_PROFILE_HEALTH_URL: http://profile-service:8082/api/v1/v3/api-docs
       GATEWAY_CHAT_HEALTH_URL: http://chat-service:8085/api/v1/v3/api-docs
       REDIS_ADDR: redis:6379
-      REDIS_PASSWORD: ${AUTH_REDIS_PASSWORD:-admin}
-      JWT_SECRET: ${JWT_SECRET:-secret}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (at least 64 bytes)}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/healthz"]
       interval: 10s
       timeout: 3s
       retries: 5
+    depends_on:
+      redis:
+        condition: service_healthy
     networks:
       - backend
 
   auth-service:
-    image: kekishev/athlete-link-auth-service:latest
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${AUTH_SERVICE_HOST_PORT:-8081}:8081"
+    <<: *java-service
+    image: kekishev/athlete-link-auth-service:${IMAGE_TAG:-latest}
     environment:
+      <<: *java-env
       SERVER_PORT: 8081
-      SPRING_DATASOURCE_URL: jdbc:postgresql://auth-db:5432/postgres
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:-admin}
+      POSTGRES_DB: jdbc:postgresql://auth-db:5432/postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:?set AUTH_DB_PASSWORD in .env}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      REDIS_PASSWORD: ${AUTH_REDIS_PASSWORD:-admin}
-      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
-      JWT_SECRET: ${JWT_SECRET:-secret}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (at least 64 bytes)}
+    volumes:
+      - auth-logs:/logs
     depends_on:
       auth-db:
         condition: service_healthy
@@ -53,136 +102,149 @@ services:
         condition: service_healthy
       kafka-init:
         condition: service_completed_successfully
-    volumes:
-      - auth-logs:/logs
-    networks:
-      - backend
 
   profile-service:
-    image: kekishev/athlete-link-profile-service:latest
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${PROFILE_SERVICE_HOST_PORT:-8082}:8082"
+    <<: *java-service
+    image: kekishev/athlete-link-profile-service:${IMAGE_TAG:-latest}
     environment:
+      <<: *java-env
       SERVER_PORT: 8082
-      SPRING_DATASOURCE_URL: jdbc:postgresql://profile-db:5432/postgres
-      SPRING_DATASOURCE_USERNAME: ${GAME_DB_USER:-postgres}
-      SPRING_DATASOURCE_PASSWORD: ${GAME_DB_PASSWORD:-admin}
-      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      POSTGRES_DB: jdbc:postgresql://profile-db:5432/postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PROFILE_DB_PASSWORD:?set PROFILE_DB_PASSWORD in .env}
     depends_on:
       profile-db:
         condition: service_healthy
       kafka-init:
         condition: service_completed_successfully
-    networks:
-      - backend
 
   core-service:
-    # core-service's CI pushes to athlete-link-request-service (spring.application.name: request-service).
-    # athlete-link-core-service is a stale repository on Docker Hub, last pushed 2026-11-27.
-    image: kekishev/athlete-link-request-service:latest
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${CORE_SERVICE_HOST_PORT:-8083}:8083"
+    <<: *java-service
+    image: kekishev/athlete-link-request-service:${IMAGE_TAG:-latest}
     environment:
+      <<: *java-env
       SERVER_PORT: 8083
       SPRING_DATASOURCE_URL: jdbc:postgresql://core-db:5432/core_db
-      SPRING_DATASOURCE_USERNAME: ${CORE_DB_USER:-postgres}
-      SPRING_DATASOURCE_PASSWORD: ${CORE_DB_PASSWORD:-admin}
-      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: ${CORE_DB_PASSWORD:?set CORE_DB_PASSWORD in .env}
     depends_on:
       core-db:
         condition: service_healthy
       kafka-init:
         condition: service_completed_successfully
-    networks:
-      - backend
 
   game-service:
-    image: kekishev/athlete-link-game-service:latest
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${GAME_SERVICE_HOST_PORT:-8084}:8084"
+    <<: *java-service
+    image: kekishev/athlete-link-game-service:${IMAGE_TAG:-latest}
     environment:
+      <<: *java-env
       SERVER_PORT: 8084
       SPRING_DATASOURCE_URL: jdbc:postgresql://game-db:5432/game_db
-      DB_USER: ${GAME_DB_USER:-postgres}
-      DB_PASSWORD: ${GAME_DB_PASSWORD:-admin}
-      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      DB_USER: postgres
+      DB_PASSWORD: ${GAME_DB_PASSWORD:?set GAME_DB_PASSWORD in .env}
     depends_on:
       game-db:
         condition: service_healthy
       kafka-init:
         condition: service_completed_successfully
-    networks:
-      - backend
 
   chat-service:
-    image: kekishev/athlete-link-chat-service:latest
-    restart: unless-stopped
-    ports: 
-      - "127.0.0.1:${CHAT_SERVICE_HOST_PORT:-8085}:8085"
+    <<: *java-service
+    image: kekishev/athlete-link-chat-service:${IMAGE_TAG:-latest}
     environment:
+      <<: *java-env
       SERVER_PORT: 8085
-      SPRING_DATASOURCE_URL: jdbc:postgresql://chat-db:5432/postgres
-      POSTGRES_USER: ${GAME_DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${GAME_DB_PASSWORD:-admin}
-      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      POSTGRES_DB: jdbc:postgresql://chat-db:5432/postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${CHAT_DB_PASSWORD:?set CHAT_DB_PASSWORD in .env}
     depends_on:
       chat-db:
         condition: service_healthy
       kafka-init:
         condition: service_completed_successfully
-    networks:
-      - backend
 
+  # Sends emails (verification codes, reminders). Starts only with COMPOSE_PROFILES=email in .env,
+  # once EMAIL_ADDRESS / EMAIL_PASSWORD / EMAIL_SENDER_ADDRESS are filled in.
   notification-service:
-    image: kekishev/athlete-link-notification-service:latest
+    image: kekishev/athlete-link-notification-service:${IMAGE_TAG:-latest}
+    profiles:
+      - email
     restart: unless-stopped
+    logging: *logging
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
-      # The current image hardcodes notification.messages.requested; auth and core publish to notification.messages
+      # The image still defaults to notification.messages.requested; auth and core publish to notification.messages
       APP_KAFKA_TOPICS_NOTIFICATION_MESSAGES: notification.messages
-      EMAIL_ADDRESS: ${EMAIL_ADDRESS}
-      EMAIL_PASSWORD: ${EMAIL_PASSWORD}
-      EMAIL_SENDER_ADDRESS: ${EMAIL_SENDER_ADDRESS}
+      EMAIL_ADDRESS: ${EMAIL_ADDRESS:-}
+      EMAIL_PASSWORD: ${EMAIL_PASSWORD:-}
+      EMAIL_SENDER_ADDRESS: ${EMAIL_SENDER_ADDRESS:-}
+    volumes:
+      - notification-logs:/logs
     depends_on:
       kafka-init:
         condition: service_completed_successfully
-    volumes:
-      - notification-logs:/logs
     networks:
       - backend
 
   auth-db:
+    <<: *postgres
     image: postgres:15
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${AUTH_DB_HOST_PORT:-1234}:5432"
-    volumes:
-      - auth-db-data:/var/lib/postgresql/data
     environment:
       POSTGRES_DB: postgres
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:-admin}
-    healthcheck:
-      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    networks:
-      - backend
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:?set AUTH_DB_PASSWORD in .env}
+    volumes:
+      - auth-db-data:/var/lib/postgresql/data
+
+  profile-db:
+    <<: *postgres
+    image: postgres:17
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PROFILE_DB_PASSWORD:?set PROFILE_DB_PASSWORD in .env}
+    volumes:
+      - profile-db-data:/var/lib/postgresql/data
+
+  core-db:
+    <<: *postgres
+    image: postgis/postgis:15-3.3
+    environment:
+      POSTGRES_DB: core_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${CORE_DB_PASSWORD:?set CORE_DB_PASSWORD in .env}
+    volumes:
+      - core-db-data:/var/lib/postgresql/data
+
+  game-db:
+    <<: *postgres
+    image: postgres:17
+    environment:
+      POSTGRES_DB: game_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${GAME_DB_PASSWORD:?set GAME_DB_PASSWORD in .env}
+    volumes:
+      - game-db-data:/var/lib/postgresql/data
+
+  chat-db:
+    <<: *postgres
+    image: postgres:17
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${CHAT_DB_PASSWORD:?set CHAT_DB_PASSWORD in .env}
+    volumes:
+      - chat-db-data:/var/lib/postgresql/data
 
   redis:
     image: redis:8-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
-      REDISCLI_AUTH: ${AUTH_REDIS_PASSWORD:-admin}
-    command: ["redis-server", "--requirepass", "${AUTH_REDIS_PASSWORD:-admin}"]
-    ports:
-      - "127.0.0.1:6379:6379"
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}"]
     volumes:
-      - auth-redis-data:/data
+      - redis-data:/data
     healthcheck:
       test: ["CMD-SHELL", "redis-cli ping | grep -q '^PONG$'"]
       interval: 5s
@@ -194,15 +256,14 @@ services:
   kafka:
     image: apache/kafka:4.1.2
     restart: unless-stopped
+    logging: *logging
     hostname: kafka
-    ports:
-      - "127.0.0.1:${KAFKA_HOST_PORT:-9092}:9092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:19092,PLAINTEXT_HOST://:9092,CONTROLLER://:29093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,PLAINTEXT_HOST://localhost:${KAFKA_HOST_PORT:-9092}
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://:19092,CONTROLLER://:29093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
@@ -216,6 +277,7 @@ services:
       KAFKA_DEFAULT_REPLICATION_FACTOR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
       KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xmx320m -Xms320m}
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
@@ -236,95 +298,16 @@ services:
   #   profile.changes / friends.changes   profile -> chat
   kafka-init:
     image: apache/kafka:4.1.2
+    logging: *logging
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic notification.messages --partitions 3 --replication-factor 1
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic users.to.create --partitions 3 --replication-factor 1
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic users.to.update --partitions 3 --replication-factor 1
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic users.to.delete --partitions 3 --replication-factor 1
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic activity.requests.changes --partitions 3 --replication-factor 1
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic request.participant.changes --partitions 3 --replication-factor 1
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic game.replies --partitions 3 --replication-factor 1
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic profile.changes --partitions 3 --replication-factor 1
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic friends.changes --partitions 3 --replication-factor 1
+        for topic in notification.messages users.to.create users.to.update users.to.delete activity.requests.changes request.participant.changes game.replies profile.changes friends.changes; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic "$$topic" --partitions 3 --replication-factor 1
+        done
     depends_on:
       kafka:
         condition: service_healthy
-    networks:
-      - backend
-
-  profile-db:
-    image: postgres:17
-    restart: unless-stopped
-    environment: 
-      POSTGRES_DB: postgres
-      POSTGRES_USER: ${GAME_DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${GAME_DB_PASSWORD:-admin}
-    ports:
-      - "127.0.0.1:5436:5432"
-    volumes:
-      - profile-db-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    networks:
-      - backend
-
-  chat-db:
-    image: postgres:17
-    restart: unless-stopped
-    environment: 
-      POSTGRES_DB: postgres
-      POSTGRES_USER: ${GAME_DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${GAME_DB_PASSWORD:-admin}
-    ports:
-      - "127.0.0.1:5435:5432"
-    volumes:
-      - chat-db-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    networks:
-      - backend
-
-  game-db:
-    image: postgres:17
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: game_db # must match game-service's SPRING_DATASOURCE_URL
-      POSTGRES_USER: ${GAME_DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${GAME_DB_PASSWORD:-admin}
-    ports:
-      - "127.0.0.1:5433:5432"
-    volumes:
-      - game-db-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    networks:
-      - backend
-
-  core-db:
-    image: postgis/postgis:15-3.3
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: core_db # must match core-service's SPRING_DATASOURCE_URL
-      POSTGRES_USER: ${CORE_DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${CORE_DB_PASSWORD:-admin}
-    volumes:
-      - core-db-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
-      interval: 5s
-      timeout: 3s
-      retries: 10
     networks:
       - backend
 
@@ -333,11 +316,11 @@ networks:
 
 volumes:
   auth-db-data:
-  auth-logs:
   profile-db-data:
-  chat-db-data:
-  auth-redis-data:
-  kafka-data:
-  game-db-data:
   core-db-data:
+  game-db-data:
+  chat-db-data:
+  redis-data:
+  kafka-data:
+  auth-logs:
   notification-logs:
