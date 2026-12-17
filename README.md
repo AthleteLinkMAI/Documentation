@@ -8,13 +8,13 @@ AthleteLink is a social network for athletes. People find sports games nearby, g
 
 The user works with the frontend, a single-page application in the browser. It sends every request to the API gateway, the only public entry point of the backend. The gateway checks the access token (its signature, the revoked tokens and the bans in Redis) and forwards the request over HTTP to the service that owns the data, passing the caller as the `X-User-Id` and `X-User-Role` headers.
 
-The backend services do not call each other over HTTP. They exchange events through Kafka (red arrows on the diagram), and each of them keeps its own database with a local copy of whatever it needs from the others. The notification service has no HTTP API at all: it reads Kafka and sends emails.
+The backend services do not call each other over HTTP. White arrows on the diagram are HTTP calls and database connections, red arrows are Kafka events. Every other service keeps its own database with a local copy of whatever it needs from the others; the gateway and auth share Redis, where auth writes revoked tokens and bans (the denylist). The notification service has no HTTP API and no database: it reads Kafka and sends emails through the external email provider (the blue block).
 
 ## Database scheme
 
 ![Database scheme](images/project-database-scheme.png)
 
-Every service owns its database. The coloured lines show which data reaches other services through Kafka: accounts go from auth to profile, profile copies message policies and friendships to chat, request sends games and their participants to game and chat.
+Every service except notification owns its database. The coloured lines show which data reaches other services through Kafka: accounts go from auth to profile, profile copies message policies and friendships to chat, request sends games and their participants to game and chat.
 
 ## Services and repositories
 
