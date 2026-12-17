@@ -87,9 +87,9 @@ Every repository has its own GitLab pipeline. Work goes to `develop` and reaches
 
 1. A merge request runs the tests: Maven in the Java services, Go in the gateway. The frontend has no test job.
 2. A push to `main` builds the Docker image, after the tests where the repository has them, and pushes it to Docker Hub as `kekishev/athlete-link-<service>:latest`.
-3. The manual `deploy-job` in `main` connects to the server over SSH and recreates only that service: `docker compose pull <service> && docker compose up -d --no-deps <service>`.
+3. Then `deploy-job` runs automatically: it connects to the server over SSH and recreates only that service with `docker compose pull <service> && docker compose up -d --no-deps <service>`.
 
-The manual `deploy-job` of this repository copies `docker-compose.yaml` to the server and runs `docker compose pull && docker compose up -d --remove-orphans`, which brings up the whole application.
+Every push to `main` of this repository runs its `deploy-job` automatically: it copies `docker-compose.yaml` to the server and runs `docker compose pull && docker compose up -d --remove-orphans`, which brings up the whole application. Containers whose image and settings did not change are left running.
 
 The server runs the tag set in `IMAGE_TAG` in its `.env`. Keep `IMAGE_TAG=latest`, otherwise the deploy jobs pull a pinned tag and change nothing.
 
