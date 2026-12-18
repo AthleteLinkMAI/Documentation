@@ -2,7 +2,7 @@ stages:
   - deploy
 
 # Rolls out the whole application from docker-compose.yaml.
-# Secrets are not passed from GitLab: they live in /project/athletelink/.env on the server.
+# Secrets are not passed from GitLab: they live in /projects/athletelink/.env on the server.
 deploy-job:
   image: docker:27
   stage: deploy
@@ -15,10 +15,10 @@ deploy-job:
     - chmod 600 ~/.ssh/id_ed25519
   script:
     # The server keeps the file as docker-compose.yml next to its .env
-    - scp -i ~/.ssh/id_ed25519 docker-compose.yaml root@$SSH_REMOTE_HOST:/project/athletelink/docker-compose.yml
+    - scp -i ~/.ssh/id_ed25519 docker-compose.yaml root@$SSH_REMOTE_HOST:/projects/athletelink/docker-compose.yml
     - |
       ssh -i ~/.ssh/id_ed25519 root@$SSH_REMOTE_HOST "
-        cd /project/athletelink &&
+        cd /projects/athletelink &&
         docker compose pull &&
         docker compose up -d --remove-orphans
       "

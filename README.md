@@ -81,7 +81,7 @@ Every service repository also explains how to run that service alone, from the I
 
 ## Deployment and CI/CD
 
-The application runs on one server in `/project/athletelink`. That folder holds `docker-compose.yml` (this repository's [docker-compose.yaml](docker-compose.yaml)) and `.env` with the secrets (see [.env.example](.env.example)). The host nginx serves the frontend under `https://<server>/athletelink/` and sends `/athletelink/api/` to the gateway. Databases, Redis and Kafka are not published outside the Docker network.
+The application runs on one server in `/projects/athletelink`. That folder holds `docker-compose.yml` (this repository's [docker-compose.yaml](docker-compose.yaml)) and `.env` with the secrets (see [.env.example](.env.example)). The host nginx serves the frontend under `https://<server>/athletelink/` and sends `/athletelink/api/` to the gateway. Databases, Redis and Kafka are not published outside the Docker network.
 
 Every repository has its own GitLab pipeline. Work goes to `develop` and reaches `main` through merge requests:
 

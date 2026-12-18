@@ -1,8 +1,8 @@
 # AthleteLink: the whole application (frontend, API gateway, six backend services, their databases, Redis and Kafka).
 #
 # On every push to main, the deploy job of this repository's .gitlab-ci.yml copies this file to the server as
-# /project/athletelink/docker-compose.yml and runs `docker compose pull && docker compose up -d` there.
-# Secrets and settings come from /project/athletelink/.env on the server (see .env.example), never from GitLab.
+# /projects/athletelink/docker-compose.yml and runs `docker compose pull && docker compose up -d` there.
+# Secrets and settings come from /projects/athletelink/.env on the server (see .env.example), never from GitLab.
 #
 # The host nginx (/etc/nginx/sites-available/router) terminates HTTPS and routes
 #   https://<server>/athletelink/      -> frontend     127.0.0.1:${FRONTEND_PORT}
